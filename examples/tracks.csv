@@ -1,0 +1,11 @@
+timestamp_us,track_id,x,y,action
+0,1,1,2,observe
+0,2,3,4,observe
+200000,1,1,2,observe
+200000,2,3,4,observe
+400000,1,1,2,observe
+400000,2,,,lost
+600000,1,1,2,observe
+600000,2,,,removed
+800000,1,1,2,observe
+1000000,,,,empty
