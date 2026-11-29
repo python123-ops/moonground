@@ -1,5 +1,26 @@
 # 可恢复的文件回放
 
+## 导入轨迹 CSV
+
+`0.48.0` 的 `import-tracks` 接收已经选择好接触点的轨迹，将同一时间的目标合并成一帧。以下命令在项目仓库目录运行，使用已安装的 CLI 和仓库中的合成示例：
+
+```sh
+python moonground_cli.py --prefix ./moonground-install import-tracks --csv examples/tracks.csv --configuration examples/tracks-config.json --output tracks.ndjson
+python moonground_cli.py --prefix ./moonground-install replay --input tracks.ndjson --state tracks.sqlite
+python moonground_cli.py --prefix ./moonground-install job-export --state tracks.sqlite --output measurements.ndjson
+python moonground_cli.py --prefix ./moonground-install evaluate --state tracks.sqlite --references examples/tracks-reference.ndjson --requirements examples/tracks-requirements.json --output evaluation.json
+```
+
+管理脚本 `moonground_cli.py` 可从对应的 GitHub Release 下载。示例采用静止米制目标和合成参考；它演示数据接入与评估过程。真实精度须使用独立测量的现场参考。
+
+CSV 使用 UTF-8（可含 BOM），列名必须为 `timestamp_us,track_id,x,y`，列顺序不限，可增加 `action` 列。时间为规范的非负 Int64 微秒十进制数，行按时间非递减排列；目标 ID 为 1 至 2,147,483,647 的整数，同帧不得重复。`x,y` 为有限 JSON 数值，单位和坐标系由配置中的 `mode` 决定：`ground` 是米制地面点，`pixel` 是使用该标定所需的像素点。调用方负责选择接触锚点和时间同步；导入不会转换边界框、置信度或坐标系。
+
+省略 `action` 时每行是观测；显式取值为 `observe`、`lost`、`removed` 或 `empty`。丢失与移除行只填写时间和身份，`x,y` 留空；空帧行只填写时间和 `empty`，且是该时间的唯一一行。没有行的时间不会自动补帧。CSV 不提供观测协方差，回放沿用协议默认值；需要逐点指定协方差时使用原生 NDJSON。配置文件是一行原生回放配置 JSON，至少提供 `session_id` 与 `mode`；`pixel` 模式还需提供有效标定。文件保留原文，完整参数由回放程序检查。
+
+导入完成后返回帧数、各类事件数量及 CSV、配置和输出的 SHA-256。输出必须是新路径；无效行、导入前后输入哈希不一致或发布失败时不会发布输出。读取按行处理，内存主要取决于单帧目标数，上限为 10,000 个身份；整个输入仍需足够磁盘空间。安装后可直接运行辅助脚本的 `import-tracks`，管理器拒绝写入安装版本目录和自身文件。选择旧版后若保留新版辅助脚本，仍可导入；回放需要所选原生程序支持配置与数据。
+
+## 文件回放
+
 `0.40.0` 起，发行包附带 SQLite 回放工具。结果行、完整测量检查点和输入字节位置在同一事务中提交。停止后再次运行相同命令，会从最后一次完整提交续跑。
 
 ```sh

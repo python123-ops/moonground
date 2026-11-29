@@ -1,0 +1,24 @@
+{
+  "status": "passed",
+  "archive_sha256": "b0cba216468bc597dcacf180f7104d2faa2afd75d6c0e231eccb65ef38aeb187",
+  "archive_files": 384,
+  "toolchain": "moon 0.1.20261028 (e1e1f15 2026-10-28)\nmoonc v0.10.18+6c83a7f62 (2026-10-28)\nmoonc moonrun 0.1.20261028 (e1e1f15 2026-10-28)\n\nFeature flags enabled: rr_moon_mod,rr_moon_pkg",
+  "command": "python examples/consumer/archive_smoke.py --archive _build/publish/python123-ops-moonground-0.48.0.zip --output validation/package-v0.48-results.json",
+  "targets": [
+    "wasm",
+    "wasm-gc",
+    "js",
+    "native"
+  ],
+  "test_summaries": [
+    "Total tests: 1184, passed: 1184, failed: 0. [wasm]",
+    "Total tests: 1184, passed: 1184, failed: 0. [wasm-gc]",
+    "Total tests: 1184, passed: 1184, failed: 0. [js]",
+    "Total tests: 1184, passed: 1184, failed: 0. [native]"
+  ],
+  "test_output_sha256": "10ad59ea00038b2bd3efb83634c93d76d016f09f03efecb47883bf69627758c8",
+  "dependency": "Mooncakes MBMOT 0.3.0 and MoonDetEval 0.2.1; MoonGround exclusively from the ZIP",
+  "detector_fixture_ap50": 1.0,
+  "detector_fixture_scope": "bbox coordinates and category only; no speed accuracy claim",
+  "source_checkout_linked": false
+}

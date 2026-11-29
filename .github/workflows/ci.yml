@@ -71,6 +71,8 @@ jobs:
           echo "MOONGROUND_CLI=_build/native/release/build/cmd/main/main.exe" >> "$GITHUB_ENV"
       - name: Verify native CLI installation, upgrade and rollback
         run: python validation/cli_distribution_verify.py --binary "$MOONGROUND_CLI" --output _build/ci-cli-distribution.json
+      - name: Verify CSV import through installed replay and evaluation
+        run: python -m unittest validation/track_csv_test.py
       - name: Verify transactional replay, crash recovery and continuous streams
         run: python validation/cli_jobs_verify.py --binary "$MOONGROUND_CLI" --output _build/ci-cli-jobs.json --soak-seconds 30
       - name: Verify backup integrity, publication crashes and restored jobs
@@ -81,7 +83,7 @@ jobs:
         run: python tools/package_cli.py --binary "$MOONGROUND_CLI" --release --output _build/cli-release
       - name: Verify Linux release in a clean runtime without build tools
         if: runner.os == 'Linux'
-        run: python validation/cli_runtime_smoke.py --binary "$MOONGROUND_CLI" --archive _build/cli-release/moonground-cli-0.47.0-linux-x86_64.zip --output _build/ci-cli-runtime.json
+        run: python validation/cli_runtime_smoke.py --binary "$MOONGROUND_CLI" --archive _build/cli-release/moonground-cli-0.48.0-linux-x86_64.zip --output _build/ci-cli-runtime.json
       - name: Compare native and JavaScript protocols
         run: node --test web/parity.test.mjs
       - name: Verify measurement evaluation and log joins independently
@@ -180,7 +182,7 @@ jobs:
           moon -C examples/consumer check --target all --deny-warn
           moon -C examples/consumer test --target all --deny-warn
           moon package
-          python examples/consumer/archive_smoke.py --archive _build/publish/python123-ops-moonground-0.47.0.zip --output _build/ci-package.json
+          python examples/consumer/archive_smoke.py --archive _build/publish/python123-ops-moonground-0.48.0.zip --output _build/ci-package.json
       - name: Prepare browser test driver
         if: runner.os == 'Linux'
         run: |
