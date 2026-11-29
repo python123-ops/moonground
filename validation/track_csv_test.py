@@ -131,14 +131,18 @@ class TrackImport(unittest.TestCase):
 
     def test_changed_source_is_rejected(self):
         original=jobs.digest_file
-        calls=[]
+        calls=0
         def changed(path,*arguments):
-            calls.append(path)
-            if path==self.source and calls.count(path)==2:
-                return '0'*64
+            nonlocal calls
+            if path.resolve()==self.source.resolve():
+                calls+=1
+                if calls==2:
+                    with self.source.open('ab') as stream:
+                        stream.write(b'\n')
             return original(path,*arguments)
         with mock.patch.object(jobs,'digest_file',side_effect=changed):
             with self.assertRaises(ValueError):jobs.import_tracks_csv(self.source,self.config,self.output)
+        self.assertEqual(calls,2)
         self.assertFalse(self.output.exists())
 
     def test_installed_cli_import_replay_evaluation_and_output_protection(self):
