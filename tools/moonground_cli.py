@@ -501,6 +501,10 @@ def main():
     commands.add_parser('status')
     commands.add_parser('path')
     commands.add_parser('rollback')
+    csv_import = commands.add_parser('import-tracks', help='convert ordered CSV track events into replay input')
+    csv_import.add_argument('--csv', required=True)
+    csv_import.add_argument('--configuration', required=True)
+    csv_import.add_argument('--output', required=True)
     evaluate = commands.add_parser('evaluate', help='compare a log or committed replay with references; unmet requirements return 3')
     evaluation_source = evaluate.add_mutually_exclusive_group(required=True)
     evaluation_source.add_argument('--measurements')
@@ -565,6 +569,10 @@ def main():
     args = parser.parse_args()
     root = args.prefix.expanduser().resolve()
     try:
+        if args.command == 'import-tracks':
+            check_evaluation_destination(root, args.output)
+            module = job_module(root, ('import_tracks_csv', 'TRACK_CSV_VERSION'))
+            return module.main(['import-tracks', '--csv', args.csv, '--configuration', args.configuration, '--output', args.output])
         if args.command == 'evaluate':
             if args.allow_partial and args.state is None:
                 raise ValueError('--allow-partial requires --state')

@@ -3,11 +3,14 @@
 
 import argparse
 import contextlib
+import csv
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 import subprocess
@@ -22,6 +25,7 @@ MAX_BATCH_OUTPUT = 128 * 1024 * 1024
 STATE_CONTINUATION_VERSION = 1
 EVALUATION_STORE_VERSION = 1
 EVALUATION_SNAPSHOT_VERSION = 1
+TRACK_CSV_VERSION = 1
 EVALUATION_APPLICATION_ID = 0x4D474531
 MAX_EVALUATION_REPORT = 1048576
 EVALUATION_TABLE = 'CREATE TABLE evaluations (sequence INTEGER PRIMARY KEY, parent_sha256 TEXT, sha256 TEXT NOT NULL, document BLOB NOT NULL)'
@@ -360,6 +364,119 @@ def export(state_path, destination, replace_existing=False):
 def _file_path(path):
     path = path.absolute()
     return path.parent.resolve() / path.name
+
+
+def import_tracks_csv(source, configuration, destination):
+    """Convert explicit, ordered track events into an atomic replay input."""
+    source, configuration, destination = (_file_path(Path(item)) for item in (source, configuration, destination))
+    for path in (source, configuration):
+        regular(path)
+    if os.path.lexists(str(destination)):
+        raise ValueError('output already exists; choose a new replay input')
+    source_sha, config_sha = digest_file(source), digest_file(configuration)
+    with configuration.open('rb') as stream:
+        header = stream.read(MAX_LINE + 1)
+    if len(header) > MAX_LINE or b'\n' in header.rstrip(b'\r\n') or b'\r' in header.rstrip(b'\r\n'):
+        raise ValueError('configuration must be one bounded JSON line')
+    header = header.rstrip(b'\r\n')
+    if len(header) + 1 > MAX_LINE:
+        raise ValueError('configuration exceeds the replay line limit')
+    try:
+        config = decode(header)
+    except (UnicodeError, RecursionError) as error:
+        raise ValueError('invalid configuration JSON') from error
+    if not isinstance(config, dict) or config.get('mode') not in ('pixel', 'ground') or not isinstance(config.get('session_id'), str) or not config['session_id']:
+        raise ValueError('configuration needs a session_id and pixel or ground mode')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    frames = observations = lost_count = removed_count = empty_count = 0
+    number_pattern = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
+    def canonical(token, maximum, label, minimum=0):
+        if len(token) > 19 or not token.isascii() or not token.isdecimal() or str(int(token)) != token or not minimum <= int(token) <= maximum:
+            raise ValueError(label + ' must be a canonical decimal integer in range')
+        return int(token)
+    def coordinate(token):
+        if len(token) > 128 or not number_pattern.fullmatch(token):
+            raise ValueError('coordinate must be a finite JSON number')
+        try:
+            value, exact = float(token), Decimal(token)
+        except (ValueError, InvalidOperation) as error:
+            raise ValueError('invalid coordinate') from error
+        if not math.isfinite(value) or (value == 0 and not exact.is_zero()):
+            raise ValueError('coordinate is outside the supported floating-point range')
+        return value
+    try:
+        with tempfile.NamedTemporaryFile('wb', dir=str(destination.parent), prefix='.moonground-import-', delete=False) as output:
+            temporary = Path(output.name)
+            output.write(header + b'\n')
+            with source.open('r', encoding='utf-8-sig', newline='') as stream:
+                reader = csv.reader(stream, strict=True)
+                columns = next(reader, None)
+                required = {'timestamp_us', 'track_id', 'x', 'y'}
+                if columns is None or len(columns) != len(set(columns)) or set(columns) not in (required, required | {'action'}):
+                    raise ValueError('CSV header must contain timestamp_us, track_id, x, y and optional action')
+                previous, frame, seen, empty = None, None, set(), False
+                def write_frame(value):
+                    nonlocal frames
+                    data = (encode(value)+'\n').encode('utf-8')
+                    if len(data) > MAX_LINE:
+                        raise ValueError('frame exceeds the replay line limit')
+                    output.write(data)
+                    frames += 1
+                for values in reader:
+                    if len(values) != len(columns) or any(len(value) > 128 for value in values):
+                        raise ValueError('CSV row has an invalid number or size of fields')
+                    row = dict(zip(columns, values))
+                    clock = canonical(row['timestamp_us'], 9223372036854775807, 'timestamp_us')
+                    if previous is not None and clock < previous:
+                        raise ValueError('CSV timestamps must be ordered')
+                    if previous is None or clock != previous:
+                        if frame is not None:
+                            write_frame(frame)
+                        frame = dict(timestamp_us=str(clock), observations=[], lost=[], removed=[])
+                        seen, empty, previous = set(), False, clock
+                    action = row.get('action', 'observe')
+                    if action == 'empty':
+                        if seen or empty or any(row[name] for name in ('track_id', 'x', 'y')):
+                            raise ValueError('empty frame must have one row and no target fields')
+                        empty = True
+                        empty_count += 1
+                        continue
+                    if action not in ('observe', 'lost', 'removed') or empty:
+                        raise ValueError('invalid action or extra row in an empty frame')
+                    track = canonical(row['track_id'], 2147483647, 'track_id', minimum=1)
+                    if track in seen or len(seen) >= 10000:
+                        raise ValueError('target IDs must be unique within a bounded frame')
+                    seen.add(track)
+                    if action == 'observe':
+                        frame['observations'].append(dict(track_id=track, point=[coordinate(row['x']), coordinate(row['y'])]))
+                        observations += 1
+                    else:
+                        if row['x'] or row['y']:
+                            raise ValueError('lost and removed rows must not contain coordinates')
+                        frame[action].append(track)
+                        if action == 'lost':
+                            lost_count += 1
+                        else:
+                            removed_count += 1
+                if frame is None:
+                    raise ValueError('CSV contains no frames')
+                write_frame(frame)
+            output.flush()
+            os.fsync(output.fileno())
+        if digest_file(source) != source_sha or digest_file(configuration) != config_sha:
+            raise ValueError('input changed during CSV import')
+        sha, size = digest_file(temporary), temporary.stat().st_size
+        os.link(str(temporary), str(destination))
+        _sync_directory(destination.parent)
+        return dict(frames=frames, observations=observations, lost=lost_count, removed=removed_count,
+                    empty_frames=empty_count, csv_sha256=source_sha, configuration_sha256=config_sha,
+                    sha256=sha, bytes=size)
+    except (csv.Error, UnicodeError) as error:
+        raise ValueError('invalid UTF-8 CSV: ' + str(error)) from error
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
 
 
 def _deadline(timeout, max_state_mib):
@@ -978,9 +1095,15 @@ def main(argv=None):
     add_evaluation_state_arguments(evaluation_restore)
     evaluation_restore.add_argument('--backup', type=Path, required=True)
     evaluation_restore.add_argument('--sha256', required=True)
+    csv_import = commands.add_parser('import-tracks')
+    csv_import.add_argument('--csv', type=Path, required=True)
+    csv_import.add_argument('--configuration', type=Path, required=True)
+    csv_import.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        if args.command in ('evaluation-status', 'evaluation-export', 'evaluation-backup', 'evaluation-restore'):
+        if args.command == 'import-tracks':
+            value = import_tracks_csv(args.csv, args.configuration, args.output)
+        elif args.command in ('evaluation-status', 'evaluation-export', 'evaluation-backup', 'evaluation-restore'):
             store = EvaluationStore(args.evaluation_state, args.max_evaluation_mib, args.evaluation_timeout)
             if args.command == 'evaluation-status':
                 value = store.status()
